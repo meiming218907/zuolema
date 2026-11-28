@@ -26,7 +26,7 @@
     max-width:520px; margin:0 auto; min-height:100vh;
   }
   header{margin-bottom:22px;}
-  h1{font-size:26px; margin:0 0 6px; letter-spacing:1px; font-weight:650;}
+  h1{font-size:26px; margin:0; letter-spacing:1px; font-weight:650;}
   .sub{color:var(--muted); font-size:13px; margin:0;}
   ul.list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:12px;}
   .card{
@@ -195,14 +195,12 @@
 <body>
 <header>
   <h1>做了吗</h1>
-  <p class="sub">不排日程，只记着上次大概什么时候弄过</p>
 </header>
 
 <main>
   <p class="hint" id="hint" hidden><span>这几件是预置的示例。点方块 = 记一次，点名字 = 看还剩多久</span><button id="hintClose" type="button">知道了</button></p>
   <div class="filters" id="filters" hidden></div>
-  <ul class="list" id="list"></ul>
-  <p class="dormant" id="dormant" hidden></p></main>
+  <ul class="list" id="list"></ul></main>
 
 <footer>
   <button id="addBtn">＋ 加一件事</button>
@@ -464,7 +462,6 @@
 
   /* ---------- 渲染 ---------- */
   var listEl = document.getElementById("list");
-  var dormantEl = document.getElementById("dormant");
   var hintEl = document.getElementById("hint");
   var filtersEl = document.getElementById("filters");
   var filterColor = null;
@@ -606,14 +603,6 @@
       li.appendChild(meta);
       listEl.appendChild(li);
     });
-
-    var asleep = state.tasks.filter(function(t){ return !t.deleted && isDormant(t); });
-    if(asleep.length){
-      dormantEl.hidden = false;
-      dormantEl.textContent = "这个季节不出现的：" + asleep.map(function(t){ return t.name; }).join("、");
-    }else{
-      dormantEl.hidden = true;
-    }
   }
 
   /* ---------- 操作 ---------- */
