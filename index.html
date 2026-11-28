@@ -253,6 +253,14 @@
       <span>多久一次</span>
       <div class="chips" id="fCycle"></div>
     </div>
+    <div class="field" id="fDueField" hidden>
+      <span>截止日期</span>
+      <div class="dateline">
+        <input type="date" id="fDue" autocomplete="off">
+        <button type="button" class="linkbtn" id="fDueClear">没有期限</button>
+      </div>
+      <small id="fDueNote">留空就是不着急，什么时候做都行</small>
+    </div>
     <div class="field" id="fEasyField">
       <span>随缘</span>
       <div class="switchline">
@@ -275,9 +283,9 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName">
     <div class="sheet-head"><h2 id="dName">—</h2><button type="button" class="linkbtn" id="dEdit">编辑</button></div>
     <div class="grid3">
-      <div><span>上次</span><b id="dLast">—</b></div>
-      <div><span>节奏</span><b id="dCycle">—</b></div>
-      <div><span>水位</span><b id="dWater">—</b></div>
+      <div><span id="dLastK">上次</span><b id="dLast">—</b></div>
+      <div><span id="dCycleK">节奏</span><b id="dCycle">—</b></div>
+      <div><span id="dWaterK">水位</span><b id="dWater">—</b></div>
     </div>
     <p class="dremain" id="dRemain">—</p>
     <p class="dhint" id="dHint"></p>
@@ -588,8 +596,21 @@
     renderFilters();
 
     var pool = state.tasks.filter(function(t){ return !t.deleted && !t.finished && !isDormant(t); });
-    var due = pool.filter(function(t){ return waterOf(t).ratio >= 0.8; });
-    due.sort(function(a, b){ return waterOf(b).ratio - waterOf(a).ratio; });
+    var due = pool.filter(function(t){
+      if(t.mode === "once"){
+        var di = dueInfo(t);
+        return !!(di && di.days <= 3);
+      }
+      return waterOf(t).ratio >= 0.8;
+    });
+    due.sort(function(a, b){
+      var ad = a.mode === "once" ? dueInfo(a).days : null;
+      var bd = b.mode === "once" ? dueInfo(b).days : null;
+      if(ad !== null && bd !== null) return ad - bd;
+      if(ad !== null) return -1;
+      if(bd !== null) return 1;
+      return waterOf(b).ratio - waterOf(a).ratio;
+    });
     if(dueOnly && !due.length) dueOnly = false;
     renderDue(due);
 
@@ -601,6 +622,10 @@
     visible.sort(function(a, b){
       var ao = a.mode === "once" ? 1 : 0, bo = b.mode === "once" ? 1 : 0;
       if(ao !== bo) return bo - ao;
+      if(ao === 1){
+        var ad = dueInfo(a), bd = dueInfo(b);
+        return (ad ? ad.days : 99999) - (bd ? bd.days : 99999);
+      }
       return waterOf(b).ratio - waterOf(a).ratio;
     });
 
@@ -624,7 +649,8 @@
       water.style.height = pct + "%";
       water.style.background = t.color || DEFAULT_COLOR;
       cell.appendChild(water);
-      if(w.ratio >= 0.8){
+      var diBadge = t.mode === "once" ? dueInfo(t) : null;
+      if(w.ratio >= 0.8 || (diBadge && diBadge.days <= 3)){
         var badge = document.createElement("span");
         badge.className = "badge";
         cell.appendChild(badge);
@@ -644,6 +670,8 @@
       var bits = [];
       if(t.mode === "once"){
         bits.push("只做一次");
+        var di = dueInfo(t);
+        if(di) bits.push(di.text);
       }else if(t.done && t.done.length){
         bits.push("上次 " + humanGap(todayIndex() - lastDoneIndex(t)));
         if(w.cycle && w.cycle.days) bits.push((w.cycle.guessed ? "大概 " : "") + humanCycle(w.cycle.days));
@@ -771,6 +799,17 @@
   var fStart = document.getElementById("fStart");
   var fStartClear = document.getElementById("fStartClear");
   var fStartNote = document.getElementById("fStartNote");
+  var fDueField = document.getElementById("fDueField");
+  var fDue = document.getElementById("fDue");
+
+  function dueInfo(t){
+    if(!t.due) return null;
+    var d = dayIndex(t.due) - todayIndex();
+    return {
+      days: d,
+      text: d > 0 ? ("还有 " + d + " 天截止") : (d === 0 ? "今天截止" : ("过了 " + (-d) + " 天"))
+    };
+  }
 
   function syncStartNote(){
     fStartNote.textContent = fStart.value
@@ -780,6 +819,7 @@
   fStart.addEventListener("change", syncStartNote);
   fStart.addEventListener("input", syncStartNote);
   fStartClear.addEventListener("click", function(){ fStart.value = ""; syncStartNote(); });
+  document.getElementById("fDueClear").addEventListener("click", function(){ fDue.value = ""; });
   var editing = null;
   var draft = {cycle:14, mode:"fixed", season:"all", color:DEFAULT_COLOR};
 
@@ -855,6 +895,7 @@
     var once = draft.mode === "once";
     document.getElementById("fStartField").hidden = once;
     document.getElementById("fEasyField").hidden = once;
+    fDueField.hidden = !once;
   }
 
   function openSheet(task){
@@ -866,6 +907,7 @@
     fStart.max = todayStr();
     var lastDay = task && task.done && task.done.length ? task.done[task.done.length - 1] : "";
     fStart.value = task ? lastDay : todayStr();
+    fDue.value = task && task.due ? task.due : "";
     syncStartNote();
 
     if(task){
@@ -900,6 +942,10 @@
     var today = todayStr();
     if(startVal && startVal > today) startVal = today;
 
+    var dueVal = String(fDue.value || "");
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dueVal)) dueVal = "";
+    if(draft.mode !== "once") dueVal = "";
+
     if(editing){
       editing.name = name;
       editing.mode = draft.mode;
@@ -908,6 +954,7 @@
       if(draft.mode === "once") editing.cycle = null;
       editing.season = months ? months.slice() : null;
       editing.color = draft.color;
+      editing.due = dueVal || null;
       if(!startVal){
         editing.done = [];
       }else if(editing.done && editing.done.length){
@@ -924,6 +971,7 @@
         cycle: draft.mode === "fixed" ? draft.cycle : null,
         season: months ? months.slice() : null,
         done: startVal ? [startVal] : [], snooze:0, color:draft.color,
+        due: dueVal || null,
         updatedAt: Date.now()
       });
     }
@@ -952,6 +1000,9 @@
   var dLast = document.getElementById("dLast");
   var dCycle = document.getElementById("dCycle");
   var dWater = document.getElementById("dWater");
+  var dLastK = document.getElementById("dLastK");
+  var dCycleK = document.getElementById("dCycleK");
+  var dWaterK = document.getElementById("dWaterK");
   var dRemain = document.getElementById("dRemain");
   var dHint = document.getElementById("dHint");
   var currentDetail = null;
@@ -970,15 +1021,22 @@
     dName.textContent = t.name;
 
     if(t.mode === "once"){
-      dLast.textContent = "—";
+      var di = dueInfo(t);
+      dLastK.textContent = "截止";
+      dCycleK.textContent = "类型";
+      dWaterK.textContent = "剩余";
+      dLast.textContent = t.due || "没有期限";
       dCycle.textContent = "只做一次";
-      dWater.textContent = "—";
-      dRemain.textContent = "还没做完";
+      dWater.textContent = di ? (di.days > 0 ? di.days + " 天" : (di.days === 0 ? "今天" : "过了 " + (-di.days) + " 天")) : "—";
+      dRemain.textContent = di ? (di.days > 0 ? ("还有 " + di.days + " 天截止") : (di.days === 0 ? "今天截止" : ("已经过了 " + (-di.days) + " 天"))) : "还没做完";
       dHint.textContent = "点「做完了」就从列表里消失，不会再出现。想反悔可以撤销。";
       detailEl.hidden = false;
       return;
     }
 
+    dLastK.textContent = "上次";
+    dCycleK.textContent = "节奏";
+    dWaterK.textContent = "水位";
     dLast.textContent = last === null ? "没记过" : t.done[t.done.length - 1];
     dCycle.textContent = c.days ? (c.guessed ? "大概 " + c.days + " 天" : c.days + " 天") : "还在猜";
     dWater.textContent = Math.round(w.ratio * 100) + "%";
