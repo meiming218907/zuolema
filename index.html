@@ -142,11 +142,11 @@
   .sheet h2{font-size:17px; margin:0 0 18px; font-weight:650;}
   .field{margin-bottom:16px;}
   .field > span{display:block; font-size:12.5px; color:var(--muted); margin-bottom:8px;}
-  .field input[type=text]{
+  .field input[type=text], .field input[type=password]{
     width:100%; font:inherit; font-size:16px; padding:12px 14px; border-radius:14px;
     border:1px solid var(--line); background:#FBF8F2; color:var(--ink); outline:none;
   }
-  .field input[type=text]:focus{border-color:var(--teal);}
+  .field input[type=text]:focus, .field input[type=password]:focus{border-color:var(--teal);}
   .field input[type=date]{
     width:100%; font:inherit; font-size:16px; padding:11px 14px; border-radius:14px;
     border:1px solid var(--line); background:#FBF8F2; color:var(--ink); outline:none;
@@ -206,6 +206,7 @@
 <footer>
   <button id="addBtn">＋ 加一件事</button>
   <div class="tools">
+    <button id="syncBtn">同步</button>
     <button id="exportBtn">导出备份</button>
     <button id="importBtn">导入</button>
     <input type="file" id="importFile" accept="application/json,.json" hidden>
@@ -271,6 +272,35 @@
   </div>
 </div>
 
+<div id="syncSheet" class="sheet-wrap" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+    <div class="sheet-head"><h2 id="syncTitle">同步</h2></div>
+    <p class="dhint" id="syncStatus">还没设置。填好令牌和仓库，两台设备就能看到同一份记录。</p>
+    <div class="field">
+      <span>访问令牌</span>
+      <input type="password" id="sToken" placeholder="github_pat_… 或 ghp_…" autocomplete="off">
+    </div>
+    <div class="field">
+      <span>仓库</span>
+      <input type="text" id="sRepo" placeholder="用户名/仓库名" autocomplete="off">
+    </div>
+    <div class="field">
+      <span>文件</span>
+      <input type="text" id="sPath" placeholder="data.json" autocomplete="off">
+    </div>
+    <div class="field">
+      <div class="switchline">
+        <label class="switch"><input type="checkbox" id="sAuto" checked><i></i></label>
+        <small>自动同步：打开时拉取，改动后推送</small>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button class="ghost" id="sSave">保存设置</button>
+      <button class="primary" id="sNow">立刻同步</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
   "use strict";
@@ -304,12 +334,12 @@
 
   function seed(){
     return [
-      {id:uid(), name:"洗床单",   cycle:14,  mode:"fixed", easy:false, season:null, done:[ago(9)],   snooze:0, color:"#7FC0DA"},
-      {id:uid(), name:"给猫驱虫", cycle:30,  mode:"fixed", easy:false, season:null, done:[ago(6)],   snooze:0, color:"#7FC6A8"},
-      {id:uid(), name:"冲净水器", cycle:30,  mode:"fixed", easy:true,  season:null, done:[ago(22)],  snooze:0, color:"#7FC0DA"},
-      {id:uid(), name:"换牙刷",   cycle:90,  mode:"fixed", easy:false, season:null, done:[ago(70)],  snooze:0, color:"#E39AA6"},
-      {id:uid(), name:"洗电扇",   cycle:180, mode:"fixed", easy:true,  season:[5,6,7,8,9], done:[ago(150)], snooze:0, color:"#E8B06A"},
-      {id:uid(), name:"收厚被子", cycle:365, mode:"fixed", easy:true,  season:[10,11,12,1,2,3,4], done:[ago(320)], snooze:0, color:"#A89BD6"}
+      {id:"seed-bed",   name:"洗床单",   cycle:14,  mode:"fixed", easy:false, season:null, done:[ago(9)],   snooze:0, color:"#7FC0DA", updatedAt:0},
+      {id:"seed-cat",   name:"给猫驱虫", cycle:30,  mode:"fixed", easy:false, season:null, done:[ago(6)],   snooze:0, color:"#7FC6A8", updatedAt:0},
+      {id:"seed-filter",name:"冲净水器", cycle:30,  mode:"fixed", easy:true,  season:null, done:[ago(22)],  snooze:0, color:"#7FC0DA", updatedAt:0},
+      {id:"seed-brush", name:"换牙刷",   cycle:90,  mode:"fixed", easy:false, season:null, done:[ago(70)],  snooze:0, color:"#E39AA6", updatedAt:0},
+      {id:"seed-fan",   name:"洗电扇",   cycle:180, mode:"fixed", easy:true,  season:[5,6,7,8,9], done:[ago(150)], snooze:0, color:"#E8B06A", updatedAt:0},
+      {id:"seed-quilt", name:"收厚被子", cycle:365, mode:"fixed", easy:true,  season:[10,11,12,1,2,3,4], done:[ago(320)], snooze:0, color:"#A89BD6", updatedAt:0}
     ];
   }
 
@@ -326,8 +356,15 @@
   function normalize(data){
     (data.tasks || []).forEach(function(t, i){
       if(!t.color) t.color = PALETTE[i % PALETTE.length].v;
+      if(typeof t.updatedAt !== "number") t.updatedAt = 0;
     });
     return data;
+  }
+
+  function touch(t){
+    t.updatedAt = Date.now();
+    state.pristine = false;
+    return t;
   }
 
   function load(){
@@ -338,11 +375,15 @@
         if(parsed && Array.isArray(parsed.tasks)) return normalize(parsed);
       }
     }catch(e){ /* 坏数据就当没有 */ }
-    return normalize({v:1, tasks:seed(), hint:true});
+    return normalize({v:1, tasks:seed(), hint:true, pristine:true});
   }
-  function save(){
+  function saveLocal(){
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }
     catch(e){ toast("存不下了，先导出备份吧"); }
+  }
+  function save(){
+    saveLocal();
+    if(!syncing) schedulePush();
   }
 
   /* ---------- 日期 ---------- */
@@ -443,6 +484,7 @@
   function renderFilters(){
     var counts = {}, order = [];
     state.tasks.forEach(function(t){
+      if(t.deleted) return;
       if(isDormant(t)) return;
       var c = String(t.color || DEFAULT_COLOR).toLowerCase();
       if(counts[c] === undefined){ counts[c] = 0; order.push(c); }
@@ -492,6 +534,7 @@
     hintEl.hidden = !state.hint;
     renderFilters();
     var visible = state.tasks.filter(function(t){
+      if(t.deleted) return false;
       if(isDormant(t)) return false;
       if(filterColor && String(t.color || DEFAULT_COLOR).toLowerCase() !== filterColor) return false;
       return true;
@@ -563,7 +606,7 @@
       listEl.appendChild(li);
     });
 
-    var asleep = state.tasks.filter(isDormant);
+    var asleep = state.tasks.filter(function(t){ return !t.deleted && isDormant(t); });
     if(asleep.length){
       dormantEl.hidden = false;
       dormantEl.textContent = "这个季节不出现的：" + asleep.map(function(t){ return t.name; }).join("、");
@@ -582,6 +625,7 @@
     var before = {done: (t.done || []).slice(), snooze: t.snooze || 0};
     t.done = (t.done || []).concat(todayStr()).slice(-12);
     t.snooze = 0;
+    touch(t);
     save();
     if(cellEl){
       cellEl.classList.remove("pop");
@@ -594,6 +638,7 @@
     toast("记下了：" + t.name, function(){
       t.done = before.done;
       t.snooze = before.snooze;
+      touch(t);
       save(); render();
     });
     setTimeout(render, 620);
@@ -602,8 +647,9 @@
   function snooze(t){
     var before = t.snooze || 0;
     t.snooze = before + 7;
+    touch(t);
     save(); render();
-    toast("好，一周后再说", function(){ t.snooze = before; save(); render(); });
+    toast("好，一周后再说", function(){ t.snooze = before; touch(t); save(); render(); });
   }
 
   listEl.addEventListener("click", function(ev){
@@ -794,12 +840,15 @@
         editing.done = [startVal];
       }
       editing.snooze = 0;
+      touch(editing);
     }else{
+      state.pristine = false;
       state.tasks.push({
         id:uid(), name:name, easy:fEasy.checked, mode:draft.mode,
         cycle: draft.mode === "fixed" ? draft.cycle : null,
         season: months ? months.slice() : null,
-        done: startVal ? [startVal] : [], snooze:0, color:draft.color
+        done: startVal ? [startVal] : [], snooze:0, color:draft.color,
+        updatedAt: Date.now()
       });
     }
     save(); closeSheet(); render();
@@ -808,12 +857,12 @@
   fDelete.addEventListener("click", function(){
     if(!editing) return;
     var t = editing;
-    var idx = state.tasks.indexOf(t);
-    var removed = {task:t, at: idx};
-    state.tasks.splice(idx, 1);
+    t.deleted = true;
+    touch(t);
     save(); closeSheet(); render();
     toast("删掉了：" + t.name, function(){
-      state.tasks.splice(removed.at, 0, removed.task);
+      t.deleted = false;
+      touch(t);
       save(); render();
     });
   });
@@ -920,7 +969,198 @@
     state.hint = false; save(); render();
   });
 
+  /* ---------- 同步：GitHub 私有仓库 ---------- */
+  var SYNC_KEY = "youkong.sync";
+  var syncCache = null;
+  var syncing = false;
+  var pushTimer = null;
+
+  function getCfg(){
+    if(syncCache) return syncCache;
+    try{ syncCache = JSON.parse(localStorage.getItem(SYNC_KEY) || "{}"); }
+    catch(e){ syncCache = {}; }
+    if(!syncCache.path) syncCache.path = "data.json";
+    return syncCache;
+  }
+  function setCfg(c){
+    syncCache = c;
+    try{ localStorage.setItem(SYNC_KEY, JSON.stringify(c)); }catch(e){}
+  }
+  function configured(){
+    var c = getCfg();
+    return !!(c.token && c.repo);
+  }
+  function apiUrl(cfg){
+    return "https://api.github.com/repos/" + cfg.repo + "/contents/" + encodeURIComponent(cfg.path || "data.json");
+  }
+  function apiHeaders(cfg){
+    return {
+      "Authorization": "Bearer " + cfg.token,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json"
+    };
+  }
+  function b64encode(str){
+    var bytes = new TextEncoder().encode(str), bin = "";
+    for(var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function b64decode(s){
+    var bin = atob(String(s).replace(/\s/g, "")), bytes = new Uint8Array(bin.length);
+    for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function fetchRemote(cfg){
+    return fetch(apiUrl(cfg) + "?t=" + Date.now(), { headers: apiHeaders(cfg), cache: "no-store" })
+      .then(function(res){
+        if(res.status === 404) return { data: null, sha: null };
+        if(res.status === 401) throw new Error("令牌无效或没权限");
+        if(!res.ok) throw new Error("读取失败（HTTP " + res.status + "）");
+        return res.json().then(function(j){
+          var data = null;
+          try{ data = JSON.parse(b64decode(j.content)); }catch(e){ data = null; }
+          return { data: data, sha: j.sha };
+        });
+      });
+  }
+
+  function putRemote(cfg, data, sha){
+    var body = {
+      message: "sync " + new Date().toISOString(),
+      content: b64encode(JSON.stringify({ version: 1, updatedAt: Date.now(), tasks: state.tasks })),
+      branch: "main"
+    };
+    if(sha) body.sha = sha;
+    return fetch(apiUrl(cfg), { method: "PUT", headers: apiHeaders(cfg), body: JSON.stringify(body) })
+      .then(function(res){
+        if(!res.ok) throw new Error("写入失败（HTTP " + res.status + "）");
+        return res.json();
+      });
+  }
+
+  function mergeRemote(remoteTasks){
+    if(!remoteTasks || !remoteTasks.length) return "云端还是空的";
+    if(state.pristine){
+      state.tasks = remoteTasks.map(function(t){ return Object.assign({}, t); });
+      state.pristine = false;
+      return "首次同步：接上了云端的 " + remoteTasks.length + " 件事";
+    }
+    var byId = {};
+    state.tasks.forEach(function(t){ byId[t.id] = t; });
+    var added = 0, updated = 0;
+    remoteTasks.forEach(function(r){
+      var l = byId[r.id];
+      if(!l){ state.tasks.push(Object.assign({}, r)); added++; return; }
+      if((r.updatedAt || 0) > (l.updatedAt || 0)){
+        for(var k in r){ l[k] = r[k]; }
+        updated++;
+      }
+    });
+    if(!added && !updated) return "已经是最新的";
+    return "合并完成：新增 " + added + " 件，更新 " + updated + " 件";
+  }
+
+  function timeStr(){
+    var d = new Date();
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  var syncStatusEl = document.getElementById("syncStatus");
+  function setStatus(s){ syncStatusEl.textContent = s; }
+
+  function syncNow(silent){
+    if(!configured()){
+      if(!silent) toast("先去「同步」里填令牌和仓库");
+      return Promise.resolve();
+    }
+    var cfg = getCfg();
+    setStatus("同步中…");
+    return fetchRemote(cfg).then(function(r){
+      var msg = "已是最新";
+      if(r.data && r.data.tasks){
+        msg = mergeRemote(r.data.tasks);
+        saveLocal();
+        render();
+      }
+      return putRemote(cfg, null, r.sha).then(function(){
+        cfg.last = "上次同步 " + timeStr() + " · " + msg;
+        setCfg(cfg);
+        setStatus(cfg.last);
+      });
+    }).catch(function(e){
+      setStatus("同步失败：" + e.message);
+    });
+  }
+
+  function schedulePush(){
+    if(!configured()) return;
+    var cfg = getCfg();
+    if(!cfg.auto) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function(){
+      syncing = true;
+      fetchRemote(cfg).then(function(r){
+        return putRemote(cfg, null, r.sha);
+      }).then(function(){
+        cfg.last = "上次同步 " + timeStr();
+        setCfg(cfg);
+        setStatus(cfg.last);
+      }).catch(function(e){
+        setStatus("同步失败：" + e.message);
+      }).then(function(){
+        syncing = false;
+      });
+    }, 1600);
+  }
+
+  var syncSheet = document.getElementById("syncSheet");
+  var sToken = document.getElementById("sToken");
+  var sRepo = document.getElementById("sRepo");
+  var sPath = document.getElementById("sPath");
+  var sAuto = document.getElementById("sAuto");
+
+  function openSyncSheet(){
+    var cfg = getCfg();
+    sToken.value = cfg.token || "";
+    sRepo.value = cfg.repo || "";
+    sPath.value = cfg.path || "data.json";
+    sAuto.checked = cfg.auto !== false;
+    if(!cfg.token && !cfg.repo){
+      setStatus("还没设置。填好令牌和仓库，两台设备就能看到同一份记录。");
+    }else if(cfg.last){
+      setStatus(cfg.last);
+    }else{
+      setStatus("已填好设置，点「立刻同步」试一次");
+    }
+    syncSheet.hidden = false;
+  }
+  function readSyncForm(){
+    return {
+      token: sToken.value.trim(),
+      repo: sRepo.value.trim(),
+      path: (sPath.value.trim() || "data.json"),
+      auto: sAuto.checked,
+      last: getCfg().last || ""
+    };
+  }
+  document.getElementById("syncBtn").addEventListener("click", openSyncSheet);
+  document.getElementById("sSave").addEventListener("click", function(){
+    setCfg(readSyncForm());
+    syncSheet.hidden = true;
+    toast(configured() ? "同步设置已保存" : "还没填令牌");
+  });
+  document.getElementById("sNow").addEventListener("click", function(){
+    setCfg(readSyncForm());
+    if(!configured()){ setStatus("令牌和仓库都要填"); return; }
+    syncNow(false);
+  });
+  syncSheet.addEventListener("click", function(ev){ if(ev.target === syncSheet) syncSheet.hidden = true; });
+
   render();
+
+  if(configured() && getCfg().auto !== false){
+    setTimeout(function(){ syncNow(true); }, 600);
+  }
 
   if("serviceWorker" in navigator && location.protocol.indexOf("http") === 0){
     window.addEventListener("load", function(){
