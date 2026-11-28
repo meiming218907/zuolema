@@ -77,6 +77,21 @@
   .ops button:active{transform:scale(.96);}
   .ops .quiet{color:var(--muted); background:transparent; padding:6px 4px;}
   .dormant{color:var(--muted); font-size:12.5px; text-align:center; margin-top:22px; line-height:1.7;}
+  .due{
+    display:flex; align-items:center; gap:10px; width:100%; text-align:left; font:inherit;
+    font-size:13px; color:var(--ink); background:#F1ECE1; border:0; border-radius:16px;
+    padding:12px 14px; margin-bottom:12px; cursor:pointer; line-height:1.45;
+  }
+  .due[hidden]{display:none;}
+  .due .dot{width:9px; height:9px; border-radius:50%; background:#E8B06A; flex:none;}
+  .due .txt{flex:1; min-width:0;}
+  .due .go{color:var(--muted); font-size:12px; flex:none;}
+  .due[aria-pressed="true"]{background:var(--ink); color:#fff;}
+  .due[aria-pressed="true"] .go{color:rgba(255,255,255,.7);}
+  .badge{
+    position:absolute; top:5px; right:5px; width:9px; height:9px; border-radius:50%;
+    background:#E8B06A; box-shadow:0 0 0 2px rgba(255,253,249,.9);
+  }
   .filters{
     display:flex; gap:8px; overflow-x:auto; padding:0 2px 12px; margin:0 -2px;
     scrollbar-width:none; -webkit-overflow-scrolling:touch;
@@ -199,6 +214,7 @@
 
 <main>
   <p class="hint" id="hint" hidden><span>这几件是预置的示例。点方块 = 记一次，点名字 = 看还剩多久</span><button id="hintClose" type="button">知道了</button></p>
+  <button class="due" id="due" type="button" hidden></button>
   <div class="filters" id="filters" hidden></div>
   <ul class="list" id="list"></ul></main>
 
@@ -464,7 +480,41 @@
   var listEl = document.getElementById("list");
   var hintEl = document.getElementById("hint");
   var filtersEl = document.getElementById("filters");
+  var dueEl = document.getElementById("due");
   var filterColor = null;
+  var dueOnly = false;
+
+  function renderDue(list){
+    dueEl.textContent = "";
+    if(!list.length){ dueEl.hidden = true; return; }
+    dueEl.hidden = false;
+    dueEl.setAttribute("aria-pressed", dueOnly ? "true" : "false");
+
+    var dot = document.createElement("span");
+    dot.className = "dot";
+    var txt = document.createElement("span");
+    txt.className = "txt";
+    var go = document.createElement("span");
+    go.className = "go";
+
+    if(dueOnly){
+      txt.textContent = "只看差不多了（" + list.length + " 件）";
+      go.textContent = "看全部";
+    }else{
+      var names = list.slice(0, 3).map(function(t){ return t.name; }).join("、");
+      txt.textContent = list.length + " 件差不多了：" + names + (list.length > 3 ? " 等" : "");
+      go.textContent = "只看这些";
+    }
+    dueEl.appendChild(dot);
+    dueEl.appendChild(txt);
+    dueEl.appendChild(go);
+  }
+
+  dueEl.addEventListener("click", function(){
+    dueOnly = !dueOnly;
+    if(dueOnly) filterColor = null;
+    render();
+  });
 
   function colorRank(c){
     for(var i = 0; i < PALETTE.length; i++){
@@ -505,7 +555,7 @@
     allBtn.type = "button";
     allBtn.setAttribute("aria-pressed", filterColor ? "false" : "true");
     allBtn.textContent = "全部 " + total;
-    allBtn.addEventListener("click", function(){ filterColor = null; render(); });
+    allBtn.addEventListener("click", function(){ filterColor = null; dueOnly = false; render(); });
     filtersEl.appendChild(allBtn);
 
     order.forEach(function(c){
@@ -522,6 +572,7 @@
       btn.appendChild(label);
       btn.addEventListener("click", function(){
         filterColor = (filterColor === c) ? null : c;
+        dueOnly = false;
         render();
       });
       filtersEl.appendChild(btn);
@@ -531,9 +582,15 @@
   function render(){
     hintEl.hidden = !state.hint;
     renderFilters();
-    var visible = state.tasks.filter(function(t){
-      if(t.deleted) return false;
-      if(isDormant(t)) return false;
+
+    var pool = state.tasks.filter(function(t){ return !t.deleted && !isDormant(t); });
+    var due = pool.filter(function(t){ return waterOf(t).ratio >= 0.8; });
+    due.sort(function(a, b){ return waterOf(b).ratio - waterOf(a).ratio; });
+    if(dueOnly && !due.length) dueOnly = false;
+    renderDue(due);
+
+    var visible = pool.filter(function(t){
+      if(dueOnly) return due.indexOf(t) >= 0;
       if(filterColor && String(t.color || DEFAULT_COLOR).toLowerCase() !== filterColor) return false;
       return true;
     });
@@ -559,6 +616,11 @@
       water.style.height = pct + "%";
       water.style.background = t.color || DEFAULT_COLOR;
       cell.appendChild(water);
+      if(w.ratio >= 0.8){
+        var badge = document.createElement("span");
+        badge.className = "badge";
+        cell.appendChild(badge);
+      }
       if(w.state === "full") cell.style.boxShadow = "inset 0 2px 6px rgba(90,75,50,.08), 0 0 0 2px rgba(111,184,216,.35)";
 
       var meta = document.createElement("div");
