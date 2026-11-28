@@ -156,6 +156,7 @@
   @keyframes up{from{transform:translateY(100%);} to{transform:translateY(0);}}
   .sheet h2{font-size:17px; margin:0 0 18px; font-weight:650;}
   .field{margin-bottom:16px;}
+  .field[hidden]{display:none;}
   .field > span{display:block; font-size:12.5px; color:var(--muted); margin-bottom:8px;}
   .field input[type=text], .field input[type=password]{
     width:100%; font:inherit; font-size:16px; padding:12px 14px; border-radius:14px;
@@ -236,7 +237,7 @@
     <div class="field">
       <input type="text" id="fName" maxlength="20" placeholder="比如 洗床单" autocomplete="off">
     </div>
-    <div class="field">
+    <div class="field" id="fStartField">
       <span>从哪天开始算</span>
       <div class="dateline">
         <input type="date" id="fStart" autocomplete="off">
@@ -252,7 +253,7 @@
       <span>多久一次</span>
       <div class="chips" id="fCycle"></div>
     </div>
-    <div class="field">
+    <div class="field" id="fEasyField">
       <span>随缘</span>
       <div class="switchline">
         <label class="switch"><input type="checkbox" id="fEasy"><i></i></label>
@@ -333,7 +334,7 @@
   var CYCLE_OPTIONS = [
     {v:3, label:"3 天"}, {v:7, label:"1 周"}, {v:14, label:"2 周"},
     {v:30, label:"1 个月"}, {v:90, label:"3 个月"}, {v:180, label:"半年"},
-    {v:"auto", label:"不确定"}
+    {v:"auto", label:"不确定"}, {v:"once", label:"只做一次"}
   ];
   var SEASON_OPTIONS = [
     {v:"all",  label:"全年",   months:null},
@@ -435,6 +436,7 @@
 
   // 返回 {days, guessed}；guessed 表示这个周期是算出来的
   function cycleOf(t){
+    if(t.mode === "once") return {days:null, guessed:false, once:true};
     if(t.mode === "auto"){
       var ds = (t.done || []).map(dayIndex).sort(function(a,b){ return a-b; });
       var gaps = [];
@@ -449,6 +451,7 @@
 
   // 水位 0..1；满 = 差不多可以做了，但不是截止线
   function waterOf(t){
+    if(t.mode === "once") return {ratio:0, state:"once", cycle:{days:null, once:true}};
     var c = cycleOf(t);
     if(c.days === null) return {ratio:0, state:"guess", cycle:null};
     if(!t.done || !t.done.length) return {ratio:0, state:"never", cycle:c};
@@ -464,6 +467,7 @@
   }
 
   function labelOf(w, t){
+    if(w.state === "once") return "点方块就算做完";
     if(w.state === "guess") return "还没摸准节奏，做两次就知道了";
     if(w.state === "never") return "还没记过，顺手点一下水位";
     if(w.state === "full") return "差不多了，有空就弄";
@@ -532,7 +536,7 @@
   function renderFilters(){
     var counts = {}, order = [];
     state.tasks.forEach(function(t){
-      if(t.deleted) return;
+      if(t.deleted || t.finished) return;
       if(isDormant(t)) return;
       var c = String(t.color || DEFAULT_COLOR).toLowerCase();
       if(counts[c] === undefined){ counts[c] = 0; order.push(c); }
@@ -583,7 +587,7 @@
     hintEl.hidden = !state.hint;
     renderFilters();
 
-    var pool = state.tasks.filter(function(t){ return !t.deleted && !isDormant(t); });
+    var pool = state.tasks.filter(function(t){ return !t.deleted && !t.finished && !isDormant(t); });
     var due = pool.filter(function(t){ return waterOf(t).ratio >= 0.8; });
     due.sort(function(a, b){ return waterOf(b).ratio - waterOf(a).ratio; });
     if(dueOnly && !due.length) dueOnly = false;
@@ -594,7 +598,11 @@
       if(filterColor && String(t.color || DEFAULT_COLOR).toLowerCase() !== filterColor) return false;
       return true;
     });
-    visible.sort(function(a,b){ return waterOf(b).ratio - waterOf(a).ratio; });
+    visible.sort(function(a, b){
+      var ao = a.mode === "once" ? 1 : 0, bo = b.mode === "once" ? 1 : 0;
+      if(ao !== bo) return bo - ao;
+      return waterOf(b).ratio - waterOf(a).ratio;
+    });
 
     listEl.innerHTML = "";
     visible.forEach(function(t){
@@ -634,7 +642,9 @@
       var line = document.createElement("div");
       line.className = "line";
       var bits = [];
-      if(t.done && t.done.length){
+      if(t.mode === "once"){
+        bits.push("只做一次");
+      }else if(t.done && t.done.length){
         bits.push("上次 " + humanGap(todayIndex() - lastDoneIndex(t)));
         if(w.cycle && w.cycle.days) bits.push((w.cycle.guessed ? "大概 " : "") + humanCycle(w.cycle.days));
       }
@@ -655,8 +665,12 @@
       editBtn.className = "quiet";
       editBtn.textContent = "···";
 
-      ops.appendChild(snoozeBtn);
-      ops.appendChild(editBtn);
+      if(t.mode === "once"){
+        ops.appendChild(editBtn);
+      }else{
+        ops.appendChild(snoozeBtn);
+        ops.appendChild(editBtn);
+      }
 
       meta.appendChild(name);
       meta.appendChild(line);
@@ -674,9 +688,10 @@
   }
 
   function markDone(t, cellEl){
-    var before = {done: (t.done || []).slice(), snooze: t.snooze || 0};
+    var before = {done: (t.done || []).slice(), snooze: t.snooze || 0, finished: !!t.finished};
     t.done = (t.done || []).concat(todayStr()).slice(-12);
     t.snooze = 0;
+    if(t.mode === "once") t.finished = true;
     touch(t);
     save();
     if(cellEl){
@@ -690,10 +705,12 @@
     toast("记下了：" + t.name, function(){
       t.done = before.done;
       t.snooze = before.snooze;
+      t.finished = before.finished;
       touch(t);
       save(); render();
     });
-    setTimeout(render, 620);
+    if(t.mode === "once"){ render(); }
+    else { setTimeout(render, 620); }
   }
 
   function snooze(t){
@@ -773,7 +790,9 @@
     b.dataset.v = String(o.v);
     b.addEventListener("click", function(){
       draft.cycle = o.v;
-      if(o.v === "auto"){ draft.mode = "auto"; } else { draft.mode = "fixed"; }
+      if(o.v === "once"){ draft.mode = "once"; }
+      else if(o.v === "auto"){ draft.mode = "auto"; }
+      else { draft.mode = "fixed"; }
       syncChips();
     });
     fCycleWrap.appendChild(b);
@@ -832,6 +851,10 @@
     });
     customInput.value = draft.color || DEFAULT_COLOR;
     customWrap.setAttribute("aria-pressed", isPreset ? "false" : "true");
+
+    var once = draft.mode === "once";
+    document.getElementById("fStartField").hidden = once;
+    document.getElementById("fEasyField").hidden = once;
   }
 
   function openSheet(task){
@@ -879,9 +902,10 @@
 
     if(editing){
       editing.name = name;
-      editing.easy = fEasy.checked;
       editing.mode = draft.mode;
+      editing.easy = draft.mode === "once" ? false : fEasy.checked;
       if(draft.mode === "fixed") editing.cycle = draft.cycle;
+      if(draft.mode === "once") editing.cycle = null;
       editing.season = months ? months.slice() : null;
       editing.color = draft.color;
       if(!startVal){
@@ -896,7 +920,7 @@
     }else{
       state.pristine = false;
       state.tasks.push({
-        id:uid(), name:name, easy:fEasy.checked, mode:draft.mode,
+        id:uid(), name:name, easy: draft.mode === "once" ? false : fEasy.checked, mode:draft.mode,
         cycle: draft.mode === "fixed" ? draft.cycle : null,
         season: months ? months.slice() : null,
         done: startVal ? [startVal] : [], snooze:0, color:draft.color,
@@ -944,6 +968,17 @@
     var c = cycleOf(t);
 
     dName.textContent = t.name;
+
+    if(t.mode === "once"){
+      dLast.textContent = "—";
+      dCycle.textContent = "只做一次";
+      dWater.textContent = "—";
+      dRemain.textContent = "还没做完";
+      dHint.textContent = "点「做完了」就从列表里消失，不会再出现。想反悔可以撤销。";
+      detailEl.hidden = false;
+      return;
+    }
+
     dLast.textContent = last === null ? "没记过" : t.done[t.done.length - 1];
     dCycle.textContent = c.days ? (c.guessed ? "大概 " + c.days + " 天" : c.days + " 天") : "还在猜";
     dWater.textContent = Math.round(w.ratio * 100) + "%";
