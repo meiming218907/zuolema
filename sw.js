@@ -1,4 +1,4 @@
-const CACHE = "zuolema-v1";
+﻿const CACHE = "zuolema-v2";
 const ASSETS = [
   "./",
   "./index.html",
