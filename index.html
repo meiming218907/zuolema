@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -164,6 +164,11 @@
     border:1px solid var(--line); background:#FBF8F2; color:var(--ink); outline:none;
   }
   .field input[type=text]:focus, .field input[type=password]:focus{border-color:var(--teal);}
+  .field input[type=number]{
+    width:100%; font:inherit; font-size:16px; padding:11px 14px; border-radius:14px;
+    border:1px solid var(--line); background:#FBF8F2; color:var(--ink); outline:none;
+  }
+  .field input[type=number]:focus{border-color:var(--teal);}
   .field input[type=date]{
     width:100%; font:inherit; font-size:16px; padding:11px 14px; border-radius:14px;
     border:1px solid var(--line); background:#FBF8F2; color:var(--ink); outline:none;
@@ -253,6 +258,10 @@
     <div class="field">
       <span>多久一次</span>
       <div class="chips" id="fCycle"></div>
+      <div class="dateline" id="fCustomWrap" hidden style="margin-top:10px">
+        <input type="number" id="fDays" min="1" max="3650" step="1" inputmode="numeric" placeholder="比如 10">
+        <span style="color:var(--muted);font-size:13px;flex:none">天一次</span>
+      </div>
     </div>
     <div class="field" id="fDueField" hidden>
       <span>截止日期</span>
@@ -343,7 +352,7 @@
   var CYCLE_OPTIONS = [
     {v:3, label:"3 天"}, {v:7, label:"1 周"}, {v:14, label:"2 周"},
     {v:30, label:"1 个月"}, {v:90, label:"3 个月"}, {v:180, label:"半年"},
-    {v:"auto", label:"不确定"}, {v:"once", label:"只做一次"}
+    {v:"auto", label:"不确定"}, {v:"once", label:"只做一次"}, {v:"custom", label:"自定义"}
   ];
   var SEASON_OPTIONS = [
     {v:"all",  label:"全年",   months:null},
@@ -431,10 +440,10 @@
     return Math.round(days/365) + " 年前";
   }
   function humanCycle(days){
-    if(days <= 3) return days + " 天一次";
-    if(days < 21) return Math.round(days/7) + " 周一次";
-    if(days < 330) return Math.max(1, Math.round(days/15) / 2) + " 个月一次";
-    return "一年一次";
+    if(days >= 360) return "一年一次";
+    if(days >= 30 && days % 30 === 0) return (days / 30) + " 个月一次";
+    if(days >= 14 && days % 7 === 0) return (days / 7) + " 周一次";
+    return days + " 天一次";
   }
 
   /* ---------- 周期与水位的算法 ---------- */
@@ -822,7 +831,21 @@
   fStartClear.addEventListener("click", function(){ fStart.value = ""; syncStartNote(); });
   document.getElementById("fDueClear").addEventListener("click", function(){ fDue.value = ""; });
   var editing = null;
-  var draft = {cycle:14, mode:"fixed", season:"all", color:DEFAULT_COLOR};
+  var draft = {cycle:14, mode:"fixed", season:"all", color:DEFAULT_COLOR, custom:false};
+  var PRESET_DAYS = [3, 7, 14, 30, 90, 180];
+  var fCustomWrap = document.getElementById("fCustomWrap");
+  var fDays = document.getElementById("fDays");
+
+  function clampDays(v){
+    var n = parseInt(v, 10);
+    if(!(n > 0)) n = draft.cycle > 0 ? draft.cycle : 14;
+    if(n > 3650) n = 3650;
+    return n;
+  }
+  fDays.addEventListener("input", function(){
+    var n = parseInt(fDays.value, 10);
+    if(n > 0) draft.cycle = n;
+  });
 
   CYCLE_OPTIONS.forEach(function(o){
     var b = document.createElement("button");
@@ -830,10 +853,18 @@
     b.textContent = o.label;
     b.dataset.v = String(o.v);
     b.addEventListener("click", function(){
-      draft.cycle = o.v;
-      if(o.v === "once"){ draft.mode = "once"; }
-      else if(o.v === "auto"){ draft.mode = "auto"; }
-      else { draft.mode = "fixed"; }
+      if(o.v === "custom"){
+        draft.mode = "fixed";
+        draft.custom = true;
+        if(!(draft.cycle > 0) || PRESET_DAYS.indexOf(draft.cycle) >= 0) draft.cycle = 21;
+        fDays.value = String(draft.cycle);
+      }else{
+        draft.custom = false;
+        draft.cycle = o.v;
+        if(o.v === "once"){ draft.mode = "once"; }
+        else if(o.v === "auto"){ draft.mode = "auto"; }
+        else { draft.mode = "fixed"; }
+      }
       syncChips();
     });
     fCycleWrap.appendChild(b);
@@ -876,8 +907,12 @@
 
   function syncChips(){
     Array.prototype.forEach.call(fCycleWrap.children, function(b){
-      var isAuto = b.dataset.v === "auto";
-      var on = isAuto ? draft.mode === "auto" : (draft.mode !== "auto" && String(draft.cycle) === b.dataset.v);
+      var v = b.dataset.v;
+      var on = false;
+      if(v === "auto") on = draft.mode === "auto";
+      else if(v === "once") on = draft.mode === "once";
+      else if(v === "custom") on = draft.mode === "fixed" && draft.custom;
+      else on = draft.mode === "fixed" && !draft.custom && String(draft.cycle) === v;
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
     Array.prototype.forEach.call(fSeasonWrap.children, function(b){
@@ -897,6 +932,8 @@
     document.getElementById("fStartField").hidden = once;
     document.getElementById("fEasyField").hidden = once;
     fDueField.hidden = !once;
+    fCustomWrap.hidden = !(draft.mode === "fixed" && draft.custom);
+    if(!fCustomWrap.hidden) fDays.value = String(draft.cycle);
   }
 
   function openSheet(task){
@@ -912,12 +949,13 @@
     syncStartNote();
 
     if(task){
-      draft.mode = task.mode === "auto" ? "auto" : "fixed";
+      draft.mode = task.mode === "auto" ? "auto" : (task.mode === "once" ? "once" : "fixed");
       draft.cycle = task.mode === "auto" ? "auto" : (task.cycle || 30);
       draft.season = seasonKeyOf(task.season);
       draft.color = task.color || DEFAULT_COLOR;
+      draft.custom = task.mode === "fixed" && PRESET_DAYS.indexOf(task.cycle) < 0;
     }else{
-      draft.mode = "fixed"; draft.cycle = 14; draft.season = "all"; draft.color = DEFAULT_COLOR;
+      draft.mode = "fixed"; draft.cycle = 14; draft.season = "all"; draft.color = DEFAULT_COLOR; draft.custom = false;
     }
     syncChips();
     sheet.hidden = false;
@@ -951,7 +989,7 @@
       editing.name = name;
       editing.mode = draft.mode;
       editing.easy = draft.mode === "once" ? false : fEasy.checked;
-      if(draft.mode === "fixed") editing.cycle = draft.cycle;
+      if(draft.mode === "fixed") editing.cycle = draft.custom ? clampDays(fDays.value) : draft.cycle;
       if(draft.mode === "once") editing.cycle = null;
       editing.season = months ? months.slice() : null;
       editing.color = draft.color;
@@ -969,7 +1007,7 @@
       state.pristine = false;
       state.tasks.push({
         id:uid(), name:name, easy: draft.mode === "once" ? false : fEasy.checked, mode:draft.mode,
-        cycle: draft.mode === "fixed" ? draft.cycle : null,
+        cycle: draft.mode === "fixed" ? (draft.custom ? clampDays(fDays.value) : draft.cycle) : null,
         season: months ? months.slice() : null,
         done: startVal ? [startVal] : [], snooze:0, color:draft.color,
         due: dueVal || null,
